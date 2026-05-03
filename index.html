@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Sun Shade Route Analyzer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+
+  <style>
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', Roboto, sans-serif;
+      background: #0f172a;
+      color: #e5e7eb;
+    }
+
+    h3 {
+      margin: 0 0 10px;
+      font-size: 18px;
+    }
+
+    /* Sticky header */
+    .controls {
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+      background: #0f172a;
+      padding: 10px;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Desktop layout */
+    @media (min-width: 768px) {
+      .controls {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        border-radius: 12px;
+        margin: 10px;
+        background: rgba(255,255,255,0.05);
+        backdrop-filter: blur(10px);
+      }
+    }
+
+    input, button {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: none;
+      font-size: 14px;
+    }
+
+    input {
+      background: #1e293b;
+      color: white;
+    }
+
+    button {
+      background: linear-gradient(135deg, #3b82f6, #6366f1);
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    @media (min-width: 768px) {
+      input {
+        width: 200px;
+      }
+      button {
+        width: auto;
+      }
+    }
+
+    /* Map responsive */
+    #map {
+      width: 100%;
+      height: 50vh;
+      min-height: 300px;
+    }
+
+    @media (min-width: 768px) {
+      #map {
+        height: 500px;
+        margin: 10px;
+        border-radius: 12px;
+        overflow: hidden;
+      }
+    }
+
+    /* Dropdown */
+    .dropdown {
+      position: absolute;
+      background: #1e293b;
+      border-radius: 8px;
+      width: calc(100% - 20px);
+      max-height: 200px;
+      overflow-y: auto;
+      z-index: 2000;
+    }
+
+    .dropdown div {
+      padding: 10px;
+      cursor: pointer;
+    }
+
+    .dropdown div:hover {
+      background: #334155;
+    }
+
+    /* Sections */
+    .section {
+      padding: 10px;
+    }
+
+    /* Timeline */
+    #timeline {
+      display: flex;
+      height: 30px;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #1e293b;
+    }
+
+    #timeline div {
+      font-size: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+    }
+
+    /* Stats */
+    #stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .stat-card {
+      flex: 1 1 calc(50% - 8px);
+      background: #1e293b;
+      padding: 10px;
+      border-radius: 10px;
+      font-size: 13px;
+    }
+
+    @media (min-width: 768px) {
+      .stat-card {
+        flex: none;
+        min-width: 160px;
+      }
+    }
+
+    /* Output */
+    pre {
+      background: #020617;
+      padding: 10px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-size: 12px;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="controls">
+  <h3>☀️ Sun Shade Route</h3>
+
+  <input id="from" placeholder="From" autocomplete="off"/>
+  <div id="from-list" class="dropdown"></div>
+
+  <input id="to" placeholder="To" autocomplete="off"/>
+  <div id="to-list" class="dropdown"></div>
+
+  <input id="time" type="datetime-local"/>
+  <button id="analyzeBtn">Analyze</button>
+</div>
+
+<div id="map"></div>
+
+<div class="section">
+  <h4>Timeline</h4>
+  <div id="timeline"></div>
+</div>
+
+<div class="section">
+  <h4>Exposure Summary</h4>
+  <div id="stats"></div>
+</div>
+
+<div class="section">
+  <h4>Time-wise</h4>
+  <pre id="output"></pre>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://unpkg.com/suncalc/suncalc.js"></script>
+
+<script>
+const map = L.map('map').setView([15.9,79.7],6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+let cache={}, routeLayer=[], isLoading=false;
+
+/* AUTOCOMPLETE */
+function debounce(fn,d){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),d);};}
+
+async function searchPlace(q){
+  const res=await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${q}&limit=5&countrycodes=in`);
+  return await res.json();
+}
+
+function setup(id,listId){
+  const input=document.getElementById(id);
+  const list=document.getElementById(listId);
+
+  input.addEventListener("input",debounce(async()=>{
+    if(input.value.length<3){list.innerHTML="";return;}
+    const r=await searchPlace(input.value);
+    list.innerHTML="";
+    r.forEach(p=>{
+      const d=document.createElement("div");
+      d.textContent=p.display_name;
+      d.onclick=()=>{
+        input.value=p.display_name;
+        input.dataset.lat=p.lat;
+        input.dataset.lon=p.lon;
+        list.innerHTML="";
+      };
+      list.appendChild(d);
+    });
+  },400));
+}
+setup("from","from-list");
+setup("to","to-list");
+
+/* UTIL functions unchanged */
+function decode(str){let pts=[],i=0,lat=0,lng=0;while(i<str.length){let b,shift=0,res=0;do{b=str.charCodeAt(i++)-63;res|=(b&31)<<shift;shift+=5;}while(b>=32);lat+=(res&1)?~(res>>1):(res>>1);shift=0;res=0;do{b=str.charCodeAt(i++)-63;res|=(b&31)<<shift;shift+=5;}while(b>=32);lng+=(res&1)?~(res>>1):(res>>1);pts.push([lat/1e5,lng/1e5]);}return pts;}
+
+function dist(a,b){const R=6371e3;const dLat=(b[0]-a[0])*Math.PI/180;const dLon=(b[1]-a[1])*Math.PI/180;const lat1=a[0]*Math.PI/180, lat2=b[0]*Math.PI/180;const x=Math.sin(dLat/2)**2 + Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(x));}
+
+function resample(coords,step=250){let out=[coords[0]],acc=0;for(let i=1;i<coords.length;i++){acc+=dist(coords[i-1],coords[i]);if(acc>=step){out.push(coords[i]);acc=0;}}return out;}
+
+function bearing(p1,p2){const toRad=x=>x*Math.PI/180;const y=Math.sin(toRad(p2[1]-p1[1]))*Math.cos(toRad(p2[0]));const x=Math.cos(toRad(p1[0]))*Math.sin(toRad(p2[0]))-Math.sin(toRad(p1[0]))*Math.cos(toRad(p2[0]))*Math.cos(toRad(p2[1]-p1[1]));return (Math.atan2(y,x)*180/Math.PI+360)%360;}
+
+/* MAIN logic unchanged */
+document.getElementById("analyzeBtn").onclick=async()=>{
+if(isLoading)return;
+isLoading=true;
+
+try{
+const f=document.getElementById("from");
+const t=document.getElementById("to");
+
+if(!f.dataset.lat||!t.dataset.lat){
+  alert("Select locations"); return;
+}
+
+const from=[+f.dataset.lat,+f.dataset.lon];
+const to=[+t.dataset.lat,+t.dataset.lon];
+
+const key=`${from}_${to}`;
+let data;
+
+if(cache[key]) data=cache[key];
+else{
+  const res=await fetch(`https://router.project-osrm.org/route/v1/driving/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full`);
+  data=await res.json();
+  cache[key]=data;
+}
+
+const route=data.routes[0];
+const coords=resample(decode(route.geometry),250);
+
+let time=new Date(document.getElementById("time").value);
+const stepTime=route.duration/(coords.length-1);
+
+routeLayer.forEach(l=>map.removeLayer(l));
+routeLayer=[];
+
+let intervals=[],cur=null,start=null;
+
+const MIN=300000;
+const HYST=30;
+
+for(let i=0;i<coords.length-1;i++){
+  const p1=coords[i],p2=coords[i+1];
+  const t0=new Date(time);
+
+  const b=bearing(p1,p2);
+  const sun=SunCalc.getPosition(time,p1[0],p1[1]);
+
+  let sunDeg=(sun.azimuth*180/Math.PI+180)%360;
+  let diff=(sunDeg-b+360)%360;
+
+  let alt=sun.altitude*180/Math.PI;
+  let front=Math.min(diff,360-diff);
+
+  let state;
+
+  if(sun.altitude<=0){
+    state="NIGHT 🌙";
+  }
+  else if(alt<10 && front<30){
+    state="GLARE ⚠️";
+  }
+  else{
+    let side = diff<180 ? "RIGHT ☀️" : "LEFT ☀️";
+    if(cur && (cur.includes("LEFT")||cur.includes("RIGHT"))){
+      if(Math.abs(diff-180)<HYST){
+        side=cur;
+      }
+    }
+    state=side;
+  }
+
+  if(!cur){cur=state;start=t0;}
+
+  if(state!==cur && (t0-start)>MIN){
+    intervals.push({state:cur,start,end:t0});
+    cur=state;start=t0;
+  }
+
+  const color={
+    "RIGHT ☀️":"#ef4444",
+    "LEFT ☀️":"#3b82f6",
+    "GLARE ⚠️":"#f59e0b",
+    "NIGHT 🌙":"#444"
+  }[state];
+
+  routeLayer.push(L.polyline([p1,p2],{color,weight:6}).addTo(map));
+
+  time=new Date(time.getTime()+stepTime*1000);
+}
+
+intervals.push({state:cur,start,end:time});
+
+/* TIMELINE */
+const timeline=document.getElementById("timeline");
+timeline.innerHTML="";
+
+const total=intervals.reduce((s,i)=>s+(i.end-i.start),0);
+let stats={};
+
+intervals.forEach(i=>{
+  const d=i.end-i.start;
+  stats[i.state]=(stats[i.state]||0)+d;
+
+  const div=document.createElement("div");
+  div.style.width=(d/total*100)+"%";
+  div.style.background={
+    "RIGHT ☀️":"#ef4444",
+    "LEFT ☀️":"#3b82f6",
+    "GLARE ⚠️":"#f59e0b",
+    "NIGHT 🌙":"#444"
+  }[i.state];
+
+  timeline.appendChild(div);
+});
+
+/* STATS */
+const statsDiv=document.getElementById("stats");
+
+function fmt(ms){
+  const h=Math.floor(ms/3600000);
+  const m=Math.floor((ms%3600000)/60000);
+  return `${h}h ${m}m`;
+}
+
+const leftTime=stats["LEFT ☀️"]||0;
+const rightTime=stats["RIGHT ☀️"]||0;
+
+let html="";
+
+Object.keys(stats).forEach(k=>{
+  html+=`
+    <div class="stat-card">
+      <b>${k}</b><br>
+      ${fmt(stats[k])}
+    </div>
+  `;
+});
+
+
+
+statsDiv.innerHTML=html;
+
+/* TEXT */
+const out=document.getElementById("output");
+const fmtTime=d=>d.toTimeString().slice(0,5);
+
+out.textContent=intervals.map(i=>`${fmtTime(i.start)} - ${fmtTime(i.end)} → ${i.state}`).join("\n");
+
+map.fitBounds(coords);
+
+}catch(e){
+console.error(e);
+alert("Error");
+}finally{
+isLoading=false;
+}
+};
+</script>
+
+</body>
+</html>
